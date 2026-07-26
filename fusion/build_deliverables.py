@@ -81,12 +81,12 @@ def build_report():
 
     S.append(Paragraph("Abstract", H2))
     S.append(Paragraph(
-        "We combine two separately-built phishing detectors — one that reads only the URL, one that reads only the "
-        "email text — into a single decision model, without modifying either. Because the two detectors read different "
+        "We combine two separately-built phishing detectors (one reads only the URL, the other only the "
+        "email text) into a single decision model, without modifying either. Because the two detectors read different "
         "inputs, their errors are largely independent: the URL detector is blind to text tricks and the content detector "
         "is blind to link tricks, so a score-level fusion catches cases either alone would miss. On a joint benchmark "
         "the fused model lifts recall from 0.77 (URL) / 0.99 (content) to <b>1.00</b> at ~1.00 precision, and <b>zero</b> "
-        "phishing emails escape both channels. We then <b>improve</b> the fusion with four research-grounded upgrades "
+        "phishing emails escape both channels. We then <b>improve</b> the fusion with four upgrades taken from the fusion literature "
         "(per-channel calibration, confidence/disagreement meta-features, a cost-optimal threshold, and missing-channel / "
         "selective-prediction handling), which cut expected cost by <b>53%</b>, reduce per-channel calibration error "
         "3–5&times;, and nearly <b>triple</b> recall under a simultaneous two-channel attack.", BODY))
@@ -96,8 +96,8 @@ def build_report():
         "<b>Channel B</b> (URL detector) reads only the link; <b>Channel A</b> (content/NLP detector) reads only the "
         "email subject + body. Both already export a calibrated probability <i>P(phish)</i> under the same cost model "
         "(a miss costs 5&times; a false alarm, threshold 0.5, seed 42). Our fusion layer takes the two probabilities and "
-        "returns one verdict — via a probabilistic OR <i>1&minus;(1&minus;P<sub>url</sub>)(1&minus;P<sub>content</sub>)</i> "
-        "and a learned logistic &lsquo;stacking&rsquo; model over the two scores. The fixed rules we compare "
+        "returns one verdict. We try both a probabilistic OR <i>1&minus;(1&minus;P<sub>url</sub>)(1&minus;P<sub>content</sub>)</i> "
+        "and a small learned logistic &lsquo;stacking&rsquo; model over the two scores. The fixed rules we compare "
         "(sum/mean, max, product) are the classical combination rules analysed by Kittler et al. (1998), who show "
         "the sum rule is the most robust of them; the learned alternative is stacking (Wolpert 1992).", BODY))
     S.append(img("F1_architecture.png", 15.0 * cm))
@@ -106,20 +106,20 @@ def build_report():
     S.append(Paragraph("2. Why fusion helps — complementary blind spots", H2))
     S.append(Paragraph(
         "Each detector has a documented failure mode, and the two do not overlap. The <b>URL</b> detector collapses to "
-        "~0 recall when a phishing link is disguised as a clean home-page, and to AUC 0.43 on novel domains — but it never "
+        "~0 recall when a phishing link is disguised as a clean home-page, and to AUC 0.43 on novel domains, but it never "
         "reads the text. The <b>content</b> detector collapses under text obfuscation / dilution (recall 0.99&rarr;0.13) and "
-        "concept drift (14% of 2025 scams) — but it never reads the link. So whenever one channel is evaded, the other "
+        "concept drift (14% of 2025 scams); the link is invisible to it. So whenever one channel is evaded, the other "
         "still fires; fusion catches the <b>union</b>.", BODY))
 
     S.append(Paragraph("3. How we evaluated it", H2))
     S.append(Paragraph(
-        "The two projects are <b>unpaired</b> — no public corpus gives both the link and the body of the same message — so "
+        "The two projects are <b>unpaired</b>: no public corpus gives both the link and the body of the same message, so "
         "we build a joint benchmark at the score level. <b>Content scores are REAL</b>, taken directly from the content "
         "detector&rsquo;s exported predictions (clean = <font face='Courier'>preds_A_test.csv</font>, text-attacked = "
         "<font face='Courier'>preds_A_test_attacked.csv</font>); labels are the content detector&rsquo;s own confident "
         "decisions (F1 0.998 on this split). <b>URL scores are calibrated</b> to the URL project&rsquo;s published operating "
         "points (per-regime Beta distributions), because that model cannot be run on emails with no URL. Phishing is split "
-        "into three regimes mirroring the two documented failure modes — <i>clean</i>, <i>content-evasion</i>, "
+        "into three regimes mirroring the two documented failure modes: <i>clean</i>, <i>content-evasion</i>, "
         "<i>URL-evasion</i>. Benchmark: 5,327 messages (1,864 phishing / 3,463 legit); a 50/50 validation/test split fits "
         "and reports the learned fusion.", BODY))
 
@@ -145,7 +145,7 @@ def build_report():
         f"On the {int(cov['n_phish'])} held-out phishing emails, the URL channel alone catches {int(cov['url_total'])} and "
         f"the content channel alone catches {int(cov['content_total'])}; each misses cases the other catches "
         f"({int(cov['content_only'])} caught only by content, {int(cov['url_only'])} only by URL). Fusion catches "
-        f"<b>{int(cov['fusion_total'])}</b> — essentially the union — and the number of phishing emails missed by "
+        f"<b>{int(cov['fusion_total'])}</b>, essentially the union, and the number of phishing emails missed by "
         f"<i>both</i> channels is <b>{int(cov['neither'])}</b>. Overall recall rises from 0.77 / 0.99 to <b>1.00</b> with "
         "precision held at ~1.00, so the extra coverage costs no measurable rise in false alarms.", BODY))
 
@@ -166,7 +166,7 @@ def build_report():
         "out-of-distribution&rsquo;, and the URL channel is only a coin-flip on novel domains. We isotonically calibrate "
         "each channel on validation <i>before</i> fusing (Zadrozny &amp; Elkan 2002). This cuts each channel&rsquo;s "
         "Expected Calibration Error 3–5&times; (Table 3), which is what makes the cost threshold below trustworthy; the "
-        "benefit is largest exactly where the projects are weakest — out of distribution.", BODY))
+        "benefit is largest exactly where the projects are weakest: out of distribution.", BODY))
     S.append(tbl(os.path.join(RES, "T7_calibration.csv"),
                  ["Channel", "Brier (raw)", "Brier (cal)", "ECE (raw)", "ECE (cal)"],
                  ["channel", "brier_raw", "brier_cal", "ece_raw", "ece_cal"],
@@ -181,7 +181,7 @@ def build_report():
         "Stacking works best when the combiner sees the base models&rsquo; <i>confidence</i> and <i>agreement</i>, not "
         "just their point scores (Wolpert 1992; Ting &amp; Witten 1999). We feed the meta-learner the two probabilities "
         "plus their agreement (product), disagreement (|difference|), max and min. Large disagreement flags a case where "
-        "one channel sees something the other does not — precisely the single-channel-evasion cases fusion exists to catch.", BODY))
+        "one channel sees something the other does not, which is the situation fusion is there for in the first place.", BODY))
 
     S.append(Paragraph("6.3 &nbsp; Cost-optimal threshold", H3))
     S.append(Paragraph(
@@ -219,19 +219,19 @@ def build_report():
     S.append(Paragraph(
         "Finally, v2 can <i>abstain</i>: when the fused score sits near the threshold the message is deferred to a human "
         "instead of auto-decided (El-Yaniv &amp; Wiener 2010). On a deployment mix that includes genuinely ambiguous mail, "
-        "deferring the least-confident fraction drives residual cost on the auto-decided mail to zero — a tunable "
+        "deferring the least-confident fraction drives residual cost on the auto-decided mail to zero, a tunable "
         "accuracy/workload trade-off. (Honest limit: abstention removes <i>borderline</i> errors, not the confidently-wrong "
-        "errors that come from a both-channel attack — those are what §6.1–6.4 address.)", BODY))
+        "errors that come from a both-channel attack; those are what §6.1–6.4 address.)", BODY))
     S.append(img("F10_risk_coverage.png", 10.5 * cm))
     S.append(Paragraph("Figure 7. Risk–coverage: auto-decide the confident majority, send the uncertain tail to review.", CAP))
 
     S.append(Paragraph("7. Conclusion &amp; honesty note", H2))
     S.append(Paragraph(
-        "A simple, interpretable score-level fusion turns two individually-fragile detectors into a robust one, and each "
-        "channel patches the other&rsquo;s worst blind spot. The four v2 upgrades then make it deployment-grade: calibrated, "
+        "A simple, interpretable score-level fusion turns two fragile detectors into one that holds up, with each "
+        "channel covering the other&rsquo;s worst blind spot. The four v2 upgrades then make it usable in practice: calibrated, "
         "cost-aware, harder to evade on both fronts at once, and able to run with a missing channel or defer to a human. "
-        "The one caveat we state openly: the URL channel&rsquo;s scores here are calibrated to its published numbers rather "
-        "than run on the same emails, because the corpora are unpaired — the fusion <i>method</i> is exactly what would "
+        "One caveat we state openly: the URL channel&rsquo;s scores here are calibrated to its published numbers rather "
+        "than run on the same emails, because the corpora are unpaired. The fusion <i>method</i> is exactly what would "
         "deploy on real paired traffic. Natural next step: collect a small paired corpus (email &rarr; both its link and its "
         "body) to replace the calibrated URL channel with live scores, then re-fit the same layer.", BODY))
 
@@ -379,12 +379,12 @@ def build_slides():
         "When one channel is evaded, the other still fires  ->  fuse them.", 16, GREEN, bold=True, align=PP_ALIGN.CENTER)
     notes(s,
     "First, why fuse at all? Because each detector on its own has a blind spot, and - importantly - the two blind "
-    "spots do not overlap. The URL detector is great until an attacker disguises a phishing link to look like a clean "
+    "spots don't overlap. The URL detector is great until an attacker disguises a phishing link to look like a clean "
     "home-page, or uses a brand-new domain; then it basically goes blind and recall drops to almost zero. The content "
     "detector is great until an attacker obfuscates the text or buries the scam in innocent-looking filler; then its "
-    "recall collapses too, from 0.99 down to 0.13. But here is the key: when the link trick fools the URL detector, "
+    "recall collapses too, from 0.99 down to 0.13. But here's the key: when the link trick fools the URL detector, "
     "the text is still suspicious; and when the text trick fools the content detector, the link is still malicious. So "
-    "the two are naturally complementary. That is the whole motivation for fusion.")
+    "the two are naturally complementary. That's the whole motivation for fusion.")
 
     # ======================= Slide 3 : idea =======================
     s = slide()
@@ -397,10 +397,10 @@ def build_slides():
     notes(s,
     "So how do we combine them? Both detectors already output a probability that the email is phishing - a number "
     "between 0 and 1 - and, luckily for us, both were built with the same cost assumption: missing a phishing email is "
-    "five times worse than a false alarm. That shared convention is what lets us combine their scores cleanly. Our "
+    "five times worse than a false alarm. That shared assumption is what lets us combine their scores cleanly. Our "
     "fusion layer is deliberately simple and interpretable. We tried a probabilistic OR - one minus the chance that "
     "both channels say 'safe' - and a small learned logistic regression that takes the two scores and returns one "
-    "verdict. It runs in a couple of milliseconds. And again, the original detectors are untouched; the fusion only "
+    "verdict. It runs in a couple of milliseconds per email. And again, the original detectors are untouched; the fusion only "
     "ever sees their output probabilities.")
 
     # ======================= Slide 4 : method =======================
@@ -419,12 +419,12 @@ def build_slides():
         "3.  URL-evasion - home-page mimicry / novel domain (URL collapses, content still fires)\n\n"
         "Benchmark: 5,327 messages  ·  1,864 phishing  ·  3,463 legit.", 15, WHITE, ls=1.3)
     notes(s,
-    "A quick word on honesty, because it is the first thing our lecturer will ask. The two projects were trained on "
-    "different data - one on URLs, one on email text - and there is no public dataset that gives you both the link AND "
+    "A quick word on honesty, because it's the first thing our lecturer will ask. The two projects were trained on "
+    "different data - one on URLs, one on email text - and there's no public dataset that gives you both the link AND "
     "the body of the exact same email. So we built a joint benchmark at the score level. The content side uses REAL "
     "scores exported from the content detector, including its scores after a text attack. The URL side we simulate, "
-    "calibrated to the exact numbers the URL project published, because we cannot run that model on emails that have "
-    "no URL. We are upfront about that: the fusion method is exactly what you would deploy on real paired traffic; only "
+    "calibrated to the exact numbers the URL project published, because we can't run that model on emails that have "
+    "no URL. We're upfront about that: the fusion method is exactly what you would deploy on real paired traffic; only "
     "the URL numbers are a stand-in. We split the phishing into three cases - clean, text-attacked, and URL-disguised - "
     "which mirror the failure modes from the two original projects.")
 
@@ -453,15 +453,15 @@ def build_slides():
     "Here are the results, and this is the main slide. Look at the three groups of bars. In the clean case, on the "
     "left, everything works. But under content evasion - the text attack - the content detector alone drops, while "
     "fusion stays up. And under URL evasion - the disguised link - the URL detector alone crashes to 0.15 recall, but "
-    "fusion stays at 1.0. So in every single case the green fusion bar is at the top; it is never worse than the best "
+    "fusion stays at 1.0. So in every single case the green fusion bar is at the top; it's never worse than the best "
     "single channel. Overall, recall goes from 0.77 for URL and 0.99 for content up to essentially 1.0 for fusion, and "
-    "precision stays at basically 100 percent, so we are not just crying wolf. The number I like most: out of 901 "
+    "precision stays at basically 100 percent, so we're not just crying wolf. The number I like most: out of 901 "
     "phishing emails, the number that slipped past BOTH channels was zero. Fusion catches the union of what either one "
     "could catch on its own.")
 
     # ======================= Slide 6 : improvements v2 =======================
     s = slide()
-    header(s, "IMPROVING IT", "Fusion v2 - four research-grounded upgrades", PURPLE)
+    header(s, "IMPROVING IT", "Fusion v2 - four upgrades from the literature", PURPLE)
     pic_fit(s, os.path.join(FIG, "F11_pipeline_v2.png"), Inches(0.55), Inches(1.55), Inches(12.2), Inches(2.15))
     card(s, Inches(0.7), Inches(3.95), Inches(6.05), Inches(3.05))
     txt(s, Inches(0.95), Inches(4.08), Inches(5.6), Inches(2.9),
@@ -494,7 +494,7 @@ def build_slides():
     card(s, Inches(0.7), Inches(1.9), Inches(12), Inches(3.15))
     txt(s, Inches(1.0), Inches(2.12), Inches(11.4), Inches(2.9),
         "- A simple, interpretable score-level fusion inherits the strengths of both channels; each patches the other's worst blind spot, and 0 of 901 phishing emails escaped both.\n\n"
-        "- v2 makes it deployment-grade: calibrated, cost-aware (cost -53%), harder to evade on both fronts at once (0.20 -> 0.56), and able to run with a missing channel or defer to a human.\n\n"
+        "- v2 makes it practical to deploy: calibrated, cost-aware (cost -53%), harder to evade on both fronts at once (0.20 -> 0.56), and able to run with a missing channel or defer to a human.\n\n"
         "- Honesty note: the URL channel is calibrated to its published numbers (unpaired corpora); the fusion method is exactly what would deploy on real paired traffic.", 16, WHITE, ls=1.25)
     card(s, Inches(0.7), Inches(5.25), Inches(12), Inches(1.5), RGBColor(0x1A, 0x2E, 0x22))
     txt(s, Inches(1.0), Inches(5.45), Inches(11.4), Inches(1.1),
@@ -503,11 +503,11 @@ def build_slides():
     notes(s,
     "To wrap up: with a simple, explainable fusion layer we turned two fragile detectors into one robust detector, "
     "where each one covers the other's blind spot - and zero phishing emails escaped both channels. The version-two "
-    "upgrades then made it deployment-grade: calibrated, cost-aware, harder to evade on both fronts at once, and able "
+    "upgrades then made it something you could actually run: calibrated, cost-aware, harder to evade on both fronts at once, and able "
     "to run with a missing channel or defer to a human. The one honest caveat, again, is that our URL scores are "
-    "calibrated to the published numbers rather than run on the same emails, because the two datasets are not paired. "
+    "calibrated to the published numbers rather than run on the same emails, because the two datasets aren't paired. "
     "So our clear next step is to collect a small paired dataset - emails where we have both the link and the body - "
-    "and swap in live URL scores using the exact same fusion layer. Thank you; we are happy to take questions.")
+    "and swap in live URL scores using the exact same fusion layer. Thanks — happy to take questions.")
 
     prs.save(OUT)
     print("wrote", OUT, "-", len(prs.slides._sldIdLst), "slides, notes on all")
