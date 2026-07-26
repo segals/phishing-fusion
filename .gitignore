@@ -1,0 +1,10 @@
+# the two source projects are cloned in locally, not vendored into this repo
+url_project/
+email_project/
+
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+.DS_Store

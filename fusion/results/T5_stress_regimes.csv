@@ -1,0 +1,3 @@
+scenario,n,url_only,content_only,fusion_v1,fusion_v2
+both-channel evasion,400,0.3825,0.0,0.2025,0.5625
+missing URL channel,400,,0.6875,0.95,0.9925

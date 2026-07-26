@@ -1,0 +1,4 @@
+regime,n,URL only,Content only,Fusion (stacked)
+clean,437,0.9839816933638444,1.0,1.0
+content_evasion,230,1.0,0.9565217391304348,0.9869565217391304
+url_evasion,234,0.1452991452991453,1.0,1.0
