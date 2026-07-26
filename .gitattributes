@@ -1,0 +1,10 @@
+# Never apply end-of-line conversion to binary deliverables — it corrupts them.
+*.pdf  binary
+*.pptx binary
+*.png  binary
+
+# Text files: normalise to LF in the repo.
+*.py   text eol=lf
+*.md   text eol=lf
+*.csv  text eol=lf
+*.txt  text eol=lf
