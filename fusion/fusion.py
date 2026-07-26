@@ -59,7 +59,8 @@ def fuse_noisy_or(p_url, p_content):
 
     Treats the channels as conditionally independent evidence — the natural choice
     when their inputs are disjoint (link vs. text)."""
-    p_url = np.asarray(p_url); p_content = np.asarray(p_content)
+    p_url = np.asarray(p_url)
+    p_content = np.asarray(p_content)
     return 1.0 - (1.0 - p_url) * (1.0 - p_content)
 
 
@@ -106,25 +107,45 @@ FIXED_RULES = {
 # ===========================================================================
 #  Cost helpers (shared by v2 and the evaluation)
 # ===========================================================================
+#: default sweep used whenever a threshold has to be chosen (ascending)
+DEFAULT_THRESHOLD_GRID = np.unique(np.concatenate(
+    [[0.0, 1.0], np.round(np.linspace(0.01, 0.99, 99), 4)]))
+
+
 def expected_cost(y, yhat, c_fp: float = C_FP, c_fn: float = C_FN) -> float:
-    """Total asymmetric misclassification cost."""
-    y = np.asarray(y); yhat = np.asarray(yhat)
-    fp = int(np.sum((yhat == 1) & (y == 0)))
-    fn = int(np.sum((yhat == 0) & (y == 1)))
+    """Total asymmetric misclassification cost of a single set of predictions."""
+    y = np.asarray(y).astype(bool)
+    yhat = np.asarray(yhat).astype(bool)
+    fp = int(np.count_nonzero(yhat & ~y))
+    fn = int(np.count_nonzero(~yhat & y))
+    return c_fp * fp + c_fn * fn
+
+
+def cost_curve(y, p, thresholds, c_fp: float = C_FP, c_fn: float = C_FN) -> np.ndarray:
+    """Expected cost at *every* threshold at once.
+
+    Sorts the scores once and reads each threshold off the cumulative class counts, so
+    the whole sweep is O(n log n + m log n) with no per-threshold rescan and no
+    n-by-m intermediate."""
+    y = np.asarray(y).astype(bool)
+    p = np.asarray(p, float)
+    order = np.argsort(p, kind="stable")
+    p_sorted, y_sorted = p[order], y[order]
+    # cum_pos[k] / cum_neg[k] = positives / negatives among the k lowest-scoring samples
+    cum_pos = np.concatenate([[0], np.cumsum(y_sorted)])
+    cum_neg = np.concatenate([[0], np.cumsum(~y_sorted)])
+    below = np.searchsorted(p_sorted, np.asarray(thresholds, float), side="left")
+    fn = cum_pos[below]                      # positives scoring below t -> missed
+    fp = cum_neg[-1] - cum_neg[below]        # negatives scoring at/above t -> false alarm
     return c_fp * fp + c_fn * fn
 
 
 def best_cost_threshold(y, p, c_fp: float = C_FP, c_fn: float = C_FN, grid=None):
     """Threshold on score p that minimises expected cost on (y, p)."""
-    if grid is None:
-        grid = np.unique(np.concatenate(
-            [[0.0, 1.0], np.round(np.linspace(0.01, 0.99, 99), 4)]))
-    best_t, best_c = 0.5, np.inf
-    for t in grid:
-        c = expected_cost(y, (np.asarray(p) >= t).astype(int), c_fp, c_fn)
-        if c < best_c:
-            best_c, best_t = c, t
-    return float(best_t), float(best_c)
+    grid = DEFAULT_THRESHOLD_GRID if grid is None else np.asarray(grid)
+    costs = cost_curve(y, p, grid, c_fp, c_fn)
+    best = int(np.argmin(costs))          # grid is ascending, so ties take the lowest t
+    return float(grid[best]), float(costs[best])
 
 
 # ===========================================================================
@@ -132,7 +153,8 @@ def best_cost_threshold(y, p, c_fp: float = C_FP, c_fn: float = C_FN, grid=None)
 # ===========================================================================
 def _meta(p_url, p_content):
     """Confidence / agreement meta-features for the stacker."""
-    p_url = np.asarray(p_url, float); p_content = np.asarray(p_content, float)
+    p_url = np.asarray(p_url, float)
+    p_content = np.asarray(p_content, float)
     return np.column_stack([
         p_url, p_content,
         p_url * p_content,                 # agreement (both high)
@@ -188,7 +210,8 @@ class FusionV2:
         URL missing   -> calibrated content-only decision at its own cost-optimal
                          threshold, instead of imputing a misleading neutral 0.5."""
         has_url = np.asarray(has_url, bool)
-        p_url = np.asarray(p_url); p_content = np.asarray(p_content)
+        p_url = np.asarray(p_url)
+        p_content = np.asarray(p_content)
         out = np.zeros(len(has_url), dtype=int)
         if has_url.any():
             out[has_url] = self.predict(p_url[has_url], p_content[has_url])

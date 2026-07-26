@@ -40,7 +40,8 @@ from sklearn.metrics import (
 )
 
 from fusion import (
-    fuse_mean, fuse_noisy_or, StackedFusion, FusionV2, expected_cost,
+    fuse_mean, fuse_noisy_or, StackedFusion, FusionV2,
+    expected_cost, cost_curve, C_FP, C_FN,
 )
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -154,16 +155,20 @@ def metrics(y, p, thr=THRESH) -> dict:
 
 
 def reliability(y, p, bins=10):
-    """Reliability-curve points and Expected Calibration Error."""
-    y = np.asarray(y); p = np.asarray(p)
-    edges = np.linspace(0, 1, bins + 1)
-    xs, ys, ws = [], [], []
-    for i in range(bins):
-        m = (p >= edges[i]) & (p < edges[i + 1] if i < bins - 1 else p <= edges[i + 1])
-        if m.sum() == 0:
-            continue
-        xs.append(p[m].mean()); ys.append(y[m].mean()); ws.append(m.mean())
-    xs, ys, ws = np.array(xs), np.array(ys), np.array(ws)
+    """Reliability-curve points and Expected Calibration Error.
+
+    Bin i covers [i/bins, (i+1)/bins); the last bin also takes p == 1.  Binning is done
+    with a single digitize + bincount pass instead of masking the array once per bin."""
+    y = np.asarray(y, float)
+    p = np.asarray(p, float)
+    idx = np.digitize(p, np.linspace(0, 1, bins + 1)[1:-1])
+    counts = np.bincount(idx, minlength=bins).astype(float)
+    sum_p = np.bincount(idx, weights=p, minlength=bins)
+    sum_y = np.bincount(idx, weights=y, minlength=bins)
+    keep = counts > 0                      # drop empty bins, as the curve does
+    xs = sum_p[keep] / counts[keep]
+    ys = sum_y[keep] / counts[keep]
+    ws = counts[keep] / len(p)
     return xs, ys, float(np.sum(ws * np.abs(xs - ys)))
 
 
@@ -197,10 +202,9 @@ def main():
         "Fusion (noisy-OR)": fuse_noisy_or(test.p_url, test.p_content),
         "Fusion (stacked)": p_v1,
     }
-    rows = []
-    for name, p in channels.items():
-        m = metrics(yv, p); m["model"] = name; rows.append(m)
-    t1 = pd.DataFrame(rows)[["model", "recall", "precision", "f1", "mcc", "auc"]]
+    t1 = pd.DataFrame([{"model": name, **metrics(yv, p)}
+                       for name, p in channels.items()])
+    t1 = t1[["model", "recall", "precision", "f1", "mcc", "auc"]]
     t1.to_csv(os.path.join(RES, "T1_overall_metrics.csv"), index=False)
     print("\n=== T1 overall (held-out) ===\n", t1.round(3).to_string(index=False))
 
@@ -243,7 +247,8 @@ def main():
         print(f"  {k:14s}: {v}")
 
     # ---------------- T4 : v1 vs v2 ----------------
-    m1 = metrics(yv, p_v1, THRESH); m1["model"] = "Fusion v1 (raw stack, t=0.50)"
+    m1 = metrics(yv, p_v1, THRESH)
+    m1["model"] = "Fusion v1 (raw stack, t=0.50)"
     m2 = metrics(yv, p_v2, v2.threshold)
     m2["model"] = f"Fusion v2 (calibrated+cost, t={v2.threshold:.2f})"
     t4 = pd.DataFrame([m1, m2])[["model", "recall", "precision", "f1", "mcc",
@@ -255,8 +260,10 @@ def main():
     cu_raw, cc_raw = test.p_url.values, test.p_content.values
     cu_cal = v2.cal_url.transform(cu_raw)
     cc_cal = v2.cal_content.transform(cc_raw)
-    _, _, ece_u_raw = reliability(yv, cu_raw); _, _, ece_u_cal = reliability(yv, cu_cal)
-    _, _, ece_c_raw = reliability(yv, cc_raw); _, _, ece_c_cal = reliability(yv, cc_cal)
+    _, _, ece_u_raw = reliability(yv, cu_raw)
+    _, _, ece_u_cal = reliability(yv, cu_cal)
+    _, _, ece_c_raw = reliability(yv, cc_raw)
+    _, _, ece_c_cal = reliability(yv, cc_cal)
     t7 = pd.DataFrame([
         dict(channel="URL", brier_raw=brier_score_loss(yv, np.clip(cu_raw, 0, 1)),
              brier_cal=brier_score_loss(yv, np.clip(cu_cal, 0, 1)),
@@ -315,14 +322,19 @@ def main():
     pool_p = v2.predict_proba(pool_pu, pool_pc)
     order = np.argsort(-np.abs(pool_p - v2.threshold))   # most confident first
     yhat_pool = (pool_p >= v2.threshold).astype(int)
-    rc = []
-    for c in np.linspace(0.5, 1.0, 26):
-        k = max(1, int(c * len(order)))
-        cov_idx = order[:k]
-        rc.append(dict(coverage=c,
-                       error=float(np.mean(yhat_pool[cov_idx] != pool_y[cov_idx])),
-                       cost=expected_cost(pool_y[cov_idx], yhat_pool[cov_idx])))
-    t6 = pd.DataFrame(rc)
+    # Running totals down the confidence-ordered stream give every coverage level in one
+    # pass, instead of re-scoring a growing prefix once per level.
+    y_ord, yhat_ord = pool_y[order], yhat_pool[order]
+    cum_err = np.cumsum(yhat_ord != y_ord)
+    cum_fp = np.cumsum((yhat_ord == 1) & (y_ord == 0))
+    cum_fn = np.cumsum((yhat_ord == 0) & (y_ord == 1))
+    coverage = np.linspace(0.5, 1.0, 26)
+    k = np.maximum(1, (coverage * len(order)).astype(int))
+    t6 = pd.DataFrame({
+        "coverage": coverage,
+        "error": cum_err[k - 1] / k,
+        "cost": C_FP * cum_fp[k - 1] + C_FN * cum_fn[k - 1],
+    })
     t6.to_csv(os.path.join(RES, "T6_risk_coverage.csv"), index=False)
     print("\n=== T6 selective prediction ===\n",
           t6.head(2).round(4).to_string(index=False), "\n ...\n",
@@ -346,6 +358,13 @@ def main():
 # --------------------------------------------------------------------------- #
 #  Figures                                                                     #
 # --------------------------------------------------------------------------- #
+def _save(fig, name):
+    """Tidy, write and release a finished figure."""
+    fig.tight_layout()
+    fig.savefig(os.path.join(FIG, name))
+    plt.close(fig)
+
+
 def _box(ax, xy, w, h, text, fc):
     ax.add_patch(FancyBboxPatch(xy, w, h, boxstyle="round,pad=0.02,rounding_size=0.03",
                                 fc=fc, ec="none"))
@@ -360,21 +379,26 @@ def _arrow(ax, a, b):
 
 def fig_architecture():
     fig, ax = plt.subplots(figsize=(9.5, 4.6))
-    ax.set_xlim(0, 10); ax.set_ylim(0, 6); ax.axis("off"); ax.grid(False)
+    ax.set_xlim(0, 10)
+    ax.set_ylim(0, 6)
+    ax.axis("off")
+    ax.grid(False)
     _box(ax, (0.2, 4.2), 2.2, 1.0, "Incoming e-mail", "#5B6B7F")
     _box(ax, (3.1, 4.5), 2.6, 1.0, "URL / link\ndetector  (Proj B)", C_URL)
     _box(ax, (3.1, 2.6), 2.6, 1.0, "Content / NLP\ndetector  (Proj A)", C_CONTENT)
     _box(ax, (6.5, 3.55), 1.9, 1.0, "Fusion\ndecision layer", C_FUSION)
     _box(ax, (8.7, 3.55), 1.1, 1.0, "Phish?", "#5B6B7F")
-    _arrow(ax, (2.4, 4.9), (3.1, 5.0)); _arrow(ax, (2.4, 4.5), (3.1, 3.1))
-    _arrow(ax, (5.7, 5.0), (6.5, 4.25)); _arrow(ax, (5.7, 3.1), (6.5, 3.95))
+    _arrow(ax, (2.4, 4.9), (3.1, 5.0))
+    _arrow(ax, (2.4, 4.5), (3.1, 3.1))
+    _arrow(ax, (5.7, 5.0), (6.5, 4.25))
+    _arrow(ax, (5.7, 3.1), (6.5, 3.95))
     _arrow(ax, (8.4, 4.05), (8.7, 4.05))
     ax.text(4.4, 5.62, "P_url", color=C_URL, fontsize=9, ha="center")
     ax.text(4.4, 2.42, "P_content", color=C_CONTENT, fontsize=9, ha="center")
     ax.text(7.45, 2.95, "1-(1-P_u)(1-P_c)\nor learned LR", color="#5B6B7F",
             fontsize=8, ha="center")
     ax.set_title("PhishFusion — decision-level fusion of two independent detectors")
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F1_architecture.png")); plt.close(fig)
+    _save(fig, "F1_architecture.png")
 
 
 def fig_per_regime(t2):
@@ -382,19 +406,22 @@ def fig_per_regime(t2):
     labels = {"clean": "Clean\n(both fire)",
               "content_evasion": "Content evasion\n(text obfuscated)",
               "url_evasion": "URL evasion\n(home-page mimicry)"}
-    x = np.arange(len(t2)); w = 0.26
+    x = np.arange(len(t2))
+    w = 0.26
     ax.bar(x - w, t2["URL only"], w, label="URL only", color=C_URL)
     ax.bar(x, t2["Content only"], w, label="Content only", color=C_CONTENT)
     ax.bar(x + w, t2["Fusion (stacked)"], w, label="Fusion", color=C_FUSION)
-    for i, r in t2.iterrows():
-        for dx, key in [(-w, "URL only"), (0, "Content only"), (w, "Fusion (stacked)")]:
-            ax.text(i + dx, r[key] + 0.02, f"{r[key]:.2f}", ha="center",
+    for dx, key in [(-w, "URL only"), (0, "Content only"), (w, "Fusion (stacked)")]:
+        for xi, val in zip(x, t2[key]):
+            ax.text(xi + dx, val + 0.02, f"{val:.2f}", ha="center",
                     va="bottom", fontsize=8)
-    ax.set_xticks(x); ax.set_xticklabels([labels[g] for g in t2.regime])
-    ax.set_ylabel("Recall on phishing"); ax.set_ylim(0, 1.15)
+    ax.set_xticks(x)
+    ax.set_xticklabels([labels[g] for g in t2.regime])
+    ax.set_ylabel("Recall on phishing")
+    ax.set_ylim(0, 1.15)
     ax.set_title("Fusion covers each channel's blind spot")
     ax.legend(loc="lower center", ncol=3, frameon=False)
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F2_per_regime_recall.png")); plt.close(fig)
+    _save(fig, "F2_per_regime_recall.png")
 
 
 def fig_roc(y, channels):
@@ -408,10 +435,11 @@ def fig_roc(y, channels):
         ax.plot(fpr, tpr, ls, color=c, lw=2.2 if name == "Fusion (stacked)" else 1.6,
                 label=f"{name}  (AUC {roc_auc_score(y, np.asarray(p)):.3f})")
     ax.plot([0, 1], [0, 1], ":", color="#AAB", lw=1)
-    ax.set_xlabel("False positive rate"); ax.set_ylabel("True positive rate")
+    ax.set_xlabel("False positive rate")
+    ax.set_ylabel("True positive rate")
     ax.set_title("ROC — fusion dominates both channels")
     ax.legend(loc="lower right", fontsize=9, frameon=False)
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F3_roc.png")); plt.close(fig)
+    _save(fig, "F3_roc.png")
 
 
 def fig_decision_surface(test, v1):
@@ -425,12 +453,14 @@ def fig_decision_surface(test, v1):
         sub = test[test.regime == reg]
         ax.scatter(sub.p_url, sub.p_content, s=9, alpha=0.5, color=c,
                    label=reg, edgecolors="none")
-    ax.set_xlabel("P(phish) — URL channel"); ax.set_ylabel("P(phish) — content channel")
+    ax.set_xlabel("P(phish) — URL channel")
+    ax.set_ylabel("P(phish) — content channel")
     ax.set_title("Learned fusion boundary in score space")
     ax.legend(loc="lower left", fontsize=8, framealpha=0.9)
     fig.colorbar(cf, ax=ax, fraction=0.046, pad=0.04).set_label("fused P(phish)")
-    ax.set_xlim(0, 1); ax.set_ylim(0, 1)
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F4_decision_surface.png")); plt.close(fig)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    _save(fig, "F4_decision_surface.png")
 
 
 def fig_coverage_bars(cov):
@@ -445,61 +475,70 @@ def fig_coverage_bars(cov):
                 ha="center", va="bottom", fontsize=9, fontweight="bold")
     ax.set_ylabel(f"# phishing e-mails  (of {cov['n_phish']})")
     ax.set_title("Fusion recovers the union of both channels' catches")
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F5_coverage.png")); plt.close(fig)
+    _save(fig, "F5_coverage.png")
 
 
 def fig_score_hist(joint):
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.3))
-    ph = joint[joint.y == 1]; lg = joint[joint.y == 0]
+    ph = joint[joint.y == 1]
+    lg = joint[joint.y == 0]
     axes[0].hist(lg.p_content, bins=40, alpha=0.7, color="#7F8C8D", label="legit")
     axes[0].hist(ph[ph.regime != "content_evasion"].p_content, bins=40, alpha=0.7,
                  color=C_CONTENT, label="phish (clean)")
     axes[0].hist(ph[ph.regime == "content_evasion"].p_content, bins=40, alpha=0.8,
                  color=C_MISS, label="phish (text-attacked)")
     axes[0].axvline(THRESH, color="k", ls="--", lw=1)
-    axes[0].set_title("Content channel  (REAL scores)"); axes[0].set_xlabel("P(phish)")
-    axes[0].set_ylabel("count"); axes[0].legend(frameon=False, fontsize=9)
+    axes[0].set_title("Content channel  (REAL scores)")
+    axes[0].set_xlabel("P(phish)")
+    axes[0].set_ylabel("count")
+    axes[0].legend(frameon=False, fontsize=9)
     axes[1].hist(lg.p_url, bins=40, alpha=0.7, color="#7F8C8D", label="legit")
     axes[1].hist(ph[ph.regime != "url_evasion"].p_url, bins=40, alpha=0.7,
                  color=C_URL, label="phish (real link)")
     axes[1].hist(ph[ph.regime == "url_evasion"].p_url, bins=40, alpha=0.8,
                  color=C_MISS, label="phish (URL disguised)")
     axes[1].axvline(THRESH, color="k", ls="--", lw=1)
-    axes[1].set_title("URL channel  (calibrated scores)"); axes[1].set_xlabel("P(phish)")
+    axes[1].set_title("URL channel  (calibrated scores)")
+    axes[1].set_xlabel("P(phish)")
     axes[1].legend(frameon=False, fontsize=9)
     fig.suptitle("Where each channel is blind — and why fusion helps", fontweight="bold")
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F6_score_histograms.png")); plt.close(fig)
+    _save(fig, "F6_score_histograms.png")
 
 
 def fig_calibration(y, raw, cal, ece_raw, ece_cal, t7):
-    xr, yr, _ = reliability(y, raw, bins=8); xc, yc, _ = reliability(y, cal, bins=8)
+    xr, yr, _ = reliability(y, raw, bins=8)
+    xc, yc, _ = reliability(y, cal, bins=8)
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.7))
     ax = axes[0]
     ax.plot([0, 1], [0, 1], ":", color="#AAB", lw=1.4, label="perfectly calibrated")
     ax.plot(xr, yr, "o-", color=C_MISS, lw=2, label=f"URL raw  (ECE {ece_raw:.3f})")
     ax.plot(xc, yc, "s-", color=C_FUSION, lw=2, label=f"URL isotonic  (ECE {ece_cal:.3f})")
-    ax.set_xlabel("mean predicted P(phish)"); ax.set_ylabel("observed phishing fraction")
+    ax.set_xlabel("mean predicted P(phish)")
+    ax.set_ylabel("observed phishing fraction")
     ax.set_title("URL channel reliability")
     ax.legend(loc="upper left", frameon=False, fontsize=9)
-    ax.set_xlim(0, 1); ax.set_ylim(0, 1)
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
     ax = axes[1]
-    x = np.arange(len(t7)); w = 0.36
+    x = np.arange(len(t7))
+    w = 0.36
     ax.bar(x - w / 2, t7.ece_raw, w, label="raw", color=C_MISS)
     ax.bar(x + w / 2, t7.ece_cal, w, label="isotonic-calibrated", color=C_FUSION)
     for i, (a, b) in enumerate(zip(t7.ece_raw, t7.ece_cal)):
         ax.text(i - w / 2, a + 0.001, f"{a:.3f}", ha="center", va="bottom", fontsize=8)
         ax.text(i + w / 2, b + 0.001, f"{b:.3f}", ha="center", va="bottom", fontsize=8)
-    ax.set_xticks(x); ax.set_xticklabels(list(t7.channel))
+    ax.set_xticks(x)
+    ax.set_xticklabels(list(t7.channel))
     ax.set_ylabel("Expected Calibration Error (ECE)")
     ax.set_title("Calibration error: both channels drop 3-5x")
     ax.legend(frameon=False, fontsize=9)
     fig.suptitle("(1) Per-channel calibration before fusing", fontweight="bold")
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F7_calibration.png")); plt.close(fig)
+    _save(fig, "F7_calibration.png")
 
 
 def fig_cost_threshold(y, p_v2, t_star):
     ts = np.linspace(0.01, 0.99, 99)
-    costs = [expected_cost(y, (p_v2 >= t).astype(int)) for t in ts]
+    costs = cost_curve(y, p_v2, ts)
     c_half = expected_cost(y, (p_v2 >= 0.5).astype(int))
     c_star = expected_cost(y, (p_v2 >= t_star).astype(int))
     fig, ax = plt.subplots(figsize=(7.2, 4.8))
@@ -519,12 +558,13 @@ def fig_cost_threshold(y, p_v2, t_star):
                 fontweight="bold", color=C_FUSION,
                 arrowprops=dict(arrowstyle="->", color=C_FUSION))
     ax.legend(loc="upper left", frameon=False, fontsize=9)
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F8_cost_threshold.png")); plt.close(fig)
+    _save(fig, "F8_cost_threshold.png")
 
 
 def fig_stress(t5):
     fig, ax = plt.subplots(figsize=(8.4, 4.8))
-    x = np.arange(2); w = 0.19
+    x = np.arange(2)
+    w = 0.19
     url = [t5.url_only.iloc[0], 0]
     con = [t5.content_only.iloc[0], t5.content_only.iloc[1]]
     fv1 = [t5.fusion_v1.iloc[0], t5.fusion_v1.iloc[1]]
@@ -540,10 +580,11 @@ def fig_stress(t5):
     ax.set_xticks(x)
     ax.set_xticklabels(["Both-channel evasion\n(text + link degraded)",
                         "Missing URL channel\n(mail has no link)"])
-    ax.set_ylabel("Recall on phishing"); ax.set_ylim(0, 1.15)
+    ax.set_ylabel("Recall on phishing")
+    ax.set_ylim(0, 1.15)
     ax.set_title("v2 rescues cases that defeat v1")
     ax.legend(loc="upper right", ncol=2, frameon=False, fontsize=9)
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F9_v1_vs_v2_stress.png")); plt.close(fig)
+    _save(fig, "F9_v1_vs_v2_stress.png")
 
 
 def fig_risk_coverage(t6):
@@ -561,12 +602,14 @@ def fig_risk_coverage(t6):
     ax.set_ylabel("residual expected cost on auto-decided mail")
     ax.set_title("(4) Selective prediction: defer the uncertain to review")
     ax.invert_xaxis()
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F10_risk_coverage.png")); plt.close(fig)
+    _save(fig, "F10_risk_coverage.png")
 
 
 def fig_pipeline_v2(v2):
     fig, ax = plt.subplots(figsize=(10.5, 3.4))
-    ax.axis("off"); ax.set_xlim(0, 12); ax.set_ylim(0, 3.2)
+    ax.axis("off")
+    ax.set_xlim(0, 12)
+    ax.set_ylim(0, 3.2)
     steps = [("P_url\nP_content", "#5B6B7F"), ("(1) Calibrate\neach channel", C_URL),
              ("(2) Meta-features\nagree · disagree", C_CONTENT),
              ("Logistic\nmeta-learner", "#8E44AD"),
@@ -586,7 +629,7 @@ def fig_pipeline_v2(v2):
         x += w + gap
     ax.set_title(f"PhishFusion v2 pipeline  (cost-optimal threshold t*={v2.threshold:.2f})",
                  fontsize=12)
-    fig.tight_layout(); fig.savefig(os.path.join(FIG, "F11_pipeline_v2.png")); plt.close(fig)
+    _save(fig, "F11_pipeline_v2.png")
 
 
 if __name__ == "__main__":

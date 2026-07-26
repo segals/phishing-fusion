@@ -25,7 +25,10 @@ def build_report():
     HERE = os.path.dirname(os.path.abspath(__file__))
     FIG = os.path.join(HERE, "figures")
     RES = os.path.join(HERE, "results")
-    OUT = os.path.join(HERE, "report", "PhishFusion_report.pdf")
+    # PHISHFUSION_OUT_DIR lets a test run write elsewhere (e.g. when the PDF is open
+    # in a viewer and the real path is write-locked)
+    OUT = os.path.join(os.environ.get("PHISHFUSION_OUT_DIR", os.path.join(HERE, "report")),
+                       "PhishFusion_report.pdf")
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
 
     GREEN = colors.HexColor("#2ECC71")
@@ -44,14 +47,12 @@ def build_report():
     def tbl(path, headers, cols, widths, fmt=None, hi_row=None):
         df = pd.read_csv(path)
         data = [headers]
-        for _, r in df.iterrows():
-            row = []
-            for c in cols:
-                v = r[c]
-                if fmt and c in fmt and isinstance(v, float):
-                    v = fmt[c].format(v)
-                row.append(str(v))
-            data.append(row)
+        for rec in df.to_dict("records"):
+            data.append([
+                fmt[c].format(rec[c])
+                if fmt and c in fmt and isinstance(rec[c], float) else str(rec[c])
+                for c in cols
+            ])
         t = Table(data, colWidths=widths)
         style = [
             ("BACKGROUND", (0, 0), (-1, 0), DARK), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
@@ -88,7 +89,7 @@ def build_report():
         "phishing emails escape both channels. We then <b>improve</b> the fusion with four research-grounded upgrades "
         "(per-channel calibration, confidence/disagreement meta-features, a cost-optimal threshold, and missing-channel / "
         "selective-prediction handling), which cut expected cost by <b>53%</b>, reduce per-channel calibration error "
-        "3–5&times;, and roughly <b>triple</b> recall under a simultaneous two-channel attack.", BODY))
+        "3–5&times;, and nearly <b>triple</b> recall under a simultaneous two-channel attack.", BODY))
 
     S.append(Paragraph("1. What we did", H2))
     S.append(Paragraph(
@@ -200,7 +201,7 @@ def build_report():
     S.append(Paragraph(
         "The baseline was tested against a <i>single</i> evaded channel. A competent attacker degrades both at once. We add "
         "two deployment stress tests. Under <b>both-channel evasion</b> (text obfuscated <i>and</i> link disguised) single "
-        "channels and naive fusion mostly fail, but v2&rsquo;s calibration + cost threshold roughly <b>triples</b> v1&rsquo;s "
+        "channels and naive fusion mostly fail, but v2&rsquo;s calibration + cost threshold nearly <b>triples</b> v1&rsquo;s "
         "recall (0.20&rarr;0.56). For mail with <b>no URL at all</b>, v2 falls back to the calibrated content-only decision "
         "instead of imputing a misleading 0.5, lifting recall 0.95&rarr;0.99.", BODY))
     S.append(tbl(os.path.join(RES, "T5_stress_regimes.csv"),
@@ -417,9 +418,10 @@ def build_slides():
     card(s, Inches(8.2), Inches(1.85), Inches(4.5), Inches(3.15))
     txt(s, Inches(8.45), Inches(1.98), Inches(4.0), Inches(0.4), "Overall (held-out)", 15, GREEN, bold=True)
     rows = [("Model", "Rec", "F1", "MCC")]; nm = {"URL only": "URL only", "Content only": "Content", "Fusion (stacked)": "Fusion*"}
-    for _, r in ov.iterrows():
-        if r["model"] in nm:
-            rows.append((nm[r["model"]], f"{r['recall']:.2f}", f"{r['f1']:.2f}", f"{r['mcc']:.2f}"))
+    for rec in ov.to_dict("records"):
+        if rec["model"] in nm:
+            rows.append((nm[rec["model"]], f"{rec['recall']:.2f}",
+                         f"{rec['f1']:.2f}", f"{rec['mcc']:.2f}"))
     y0 = 2.5
     for i, row in enumerate(rows):
         col = GREEN if row[0] == "Fusion*" else (WHITE if i else MUT); bold = (i == 0) or row[0] == "Fusion*"
