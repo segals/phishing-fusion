@@ -97,7 +97,9 @@ def build_report():
         "email subject + body. Both already export a calibrated probability <i>P(phish)</i> under the same cost model "
         "(a miss costs 5&times; a false alarm, threshold 0.5, seed 42). Our fusion layer takes the two probabilities and "
         "returns one verdict — via a probabilistic OR <i>1&minus;(1&minus;P<sub>url</sub>)(1&minus;P<sub>content</sub>)</i> "
-        "and a learned logistic &lsquo;stacking&rsquo; model over the two scores.", BODY))
+        "and a learned logistic &lsquo;stacking&rsquo; model over the two scores. The fixed rules we compare "
+        "(sum/mean, max, product) are the classical combination rules analysed by Kittler et al. (1998), who show "
+        "the sum rule is the most robust of them; the learned alternative is stacking (Wolpert 1992).", BODY))
     S.append(img("F1_architecture.png", 15.0 * cm))
     S.append(Paragraph("Figure 1. Both detectors run in parallel; the fusion layer combines their probabilities into one decision. Neither original project is changed.", CAP))
 
@@ -235,13 +237,29 @@ def build_report():
 
     S.append(Spacer(1, 4))
     S.append(Paragraph("References", H3))
-    S.append(Paragraph(
-        "Wolpert, D. (1992). <i>Stacked generalization.</i> Neural Networks. &nbsp;&bull;&nbsp; "
-        "Ting, K. &amp; Witten, I. (1999). <i>Issues in stacked generalization.</i> JAIR. &nbsp;&bull;&nbsp; "
-        "Zadrozny, B. &amp; Elkan, C. (2002). <i>Transforming classifier scores into accurate multiclass probability "
-        "estimates.</i> KDD. &nbsp;&bull;&nbsp; Elkan, C. (2001). <i>The foundations of cost-sensitive learning.</i> IJCAI. "
-        "&nbsp;&bull;&nbsp; El-Yaniv, R. &amp; Wiener, Y. (2010). <i>On the foundations of selective prediction.</i> JMLR. "
-        "&nbsp;&bull;&nbsp; Kittler et al. (1998). <i>On combining classifiers.</i> IEEE TPAMI.", REF))
+    for ref in [
+        "El-Yaniv, R. &amp; Wiener, Y. (2010). <i>On the foundations of noise-free selective classification.</i> "
+        "Journal of Machine Learning Research, 11, 1605&ndash;1641. &nbsp;[&sect;6.5]",
+        "Elkan, C. (2001). <i>The foundations of cost-sensitive learning.</i> "
+        "Proc. IJCAI 2001, 973&ndash;978. &nbsp;[&sect;6.3]",
+        "Kittler, J., Hatef, M., Duin, R. P. W. &amp; Matas, J. (1998). <i>On combining classifiers.</i> "
+        "IEEE Trans. Pattern Analysis and Machine Intelligence, 20(3), 226&ndash;239. &nbsp;[&sect;1]",
+        "Ting, K. M. &amp; Witten, I. H. (1999). <i>Issues in stacked generalization.</i> "
+        "Journal of Artificial Intelligence Research, 10, 271&ndash;289. &nbsp;[&sect;6.2]",
+        "Wolpert, D. H. (1992). <i>Stacked generalization.</i> "
+        "Neural Networks, 5(2), 241&ndash;259. &nbsp;[&sect;1, &sect;6.2]",
+        "Zadrozny, B. &amp; Elkan, C. (2002). <i>Transforming classifier scores into accurate multiclass "
+        "probability estimates.</i> Proc. ACM SIGKDD (KDD&rsquo;02), 694&ndash;699. &nbsp;[&sect;6.1]",
+    ]:
+        S.append(Paragraph("&bull;&nbsp; " + ref, REF))
+    S.append(Spacer(1, 3))
+    S.append(Paragraph("<b>The two detectors this work fuses</b> (neither is modified here):", REF))
+    for ref in [
+        "Channel B &mdash; URL / link detector: <font face='Courier'>github.com/segals/phishing-url-detector</font>",
+        "Channel A &mdash; email content / NLP detector: "
+        "<font face='Courier'>github.com/LiaBerco/EmailPhishingDetection</font>",
+    ]:
+        S.append(Paragraph("&bull;&nbsp; " + ref, REF))
 
     doc = SimpleDocTemplate(OUT, pagesize=A4, topMargin=1.2 * cm, bottomMargin=1.0 * cm,
                             leftMargin=1.6 * cm, rightMargin=1.6 * cm, title="PhishFusion Report", author="PhishFusion")
